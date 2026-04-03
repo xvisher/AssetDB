@@ -1,4 +1,9 @@
 .env
+terraform.tfvars
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.backup
 __pycache__/
 *.pyc
 *.pyo

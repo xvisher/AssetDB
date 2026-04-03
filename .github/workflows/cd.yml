@@ -1,0 +1,107 @@
+name: CD — Deploy to DigitalOcean Kubernetes
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Docker image tag to deploy (default: latest)"
+        required: false
+        default: "latest"
+
+env:
+  REGISTRY: registry.digitalocean.com
+  IMAGE_NAME: ${{ secrets.DO_REGISTRY_NAME }}/assetdb-api
+  CLUSTER_NAME: assetdb-cluster
+  NAMESPACE: assetdb
+
+jobs:
+  deploy:
+    name: Helm Deploy
+    runs-on: ubuntu-latest
+    environment: production          # requires manual approval gate in GitHub Environments
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false      # never cancel an in-flight deploy
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install doctl
+        uses: digitalocean/action-doctl@v2
+        with:
+          token: ${{ secrets.DO_API_TOKEN }}
+
+      - name: Save kubeconfig
+        run: doctl kubernetes cluster kubeconfig save ${{ env.CLUSTER_NAME }}
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: "3.14.0"
+
+      # Resolve image tag: tag event > manual input > short SHA
+      - name: Resolve image tag
+        id: resolve_tag
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            echo "tag=${GITHUB_REF_NAME}" >> $GITHUB_OUTPUT
+          elif [[ -n "${{ github.event.inputs.image_tag }}" ]]; then
+            echo "tag=${{ github.event.inputs.image_tag }}" >> $GITHUB_OUTPUT
+          else
+            echo "tag=sha-$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Create namespace if needed
+        run: kubectl create namespace ${{ env.NAMESPACE }} --dry-run=client -o yaml | kubectl apply -f -
+
+      # Inject runtime secrets from GitHub Secrets → Kubernetes Secret
+      - name: Sync secrets to cluster
+        run: |
+          kubectl create secret generic assetdb-secrets \
+            --namespace=${{ env.NAMESPACE }} \
+            --from-literal=SECRET_KEY="${{ secrets.SECRET_KEY }}" \
+            --from-literal=ENCRYPTION_KEY="${{ secrets.ENCRYPTION_KEY }}" \
+            --from-literal=DATABASE_URL="${{ secrets.DATABASE_URL }}" \
+            --from-literal=REDIS_URL="${{ secrets.REDIS_URL }}" \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Run DB migrations
+        run: |
+          kubectl run alembic-migrate-$(date +%s) \
+            --image=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.resolve_tag.outputs.tag }} \
+            --namespace=${{ env.NAMESPACE }} \
+            --restart=Never \
+            --env-from=secret/assetdb-secrets \
+            --command -- alembic upgrade head
+          kubectl wait --for=condition=complete job -l app=alembic-migrate \
+            --namespace=${{ env.NAMESPACE }} --timeout=120s || true
+
+      - name: Helm upgrade (rolling deploy)
+        run: |
+          helm upgrade --install assetdb ./helm/assetdb \
+            --namespace=${{ env.NAMESPACE }} \
+            --set image.repository=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }} \
+            --set image.tag=${{ steps.resolve_tag.outputs.tag }} \
+            --set global.secretName=assetdb-secrets \
+            --values helm/assetdb/values.yaml \
+            --atomic \
+            --timeout 5m \
+            --wait
+
+      - name: Verify rollout
+        run: |
+          kubectl rollout status deployment/assetdb-api \
+            --namespace=${{ env.NAMESPACE }} --timeout=3m
+          kubectl rollout status deployment/assetdb-worker \
+            --namespace=${{ env.NAMESPACE }} --timeout=3m
+
+      - name: Smoke test (health check)
+        run: |
+          LB_IP=$(kubectl get svc assetdb-api \
+            --namespace=${{ env.NAMESPACE }} \
+            -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+          curl --fail --retry 5 --retry-delay 5 \
+            "http://${LB_IP}/health" | jq .

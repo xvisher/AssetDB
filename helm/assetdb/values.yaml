@@ -1,0 +1,99 @@
+# -----------------------------------------------------------------------
+# AssetDB Helm values — startup tier (DigitalOcean)
+# Override per-environment in values-staging.yaml / values-prod.yaml
+# -----------------------------------------------------------------------
+
+global:
+  secretName: assetdb-secrets    # K8s Secret containing env vars
+
+image:
+  repository: registry.digitalocean.com/YOUR_REGISTRY/assetdb-api
+  tag: latest
+  pullPolicy: IfNotPresent
+
+# ---------------------------------------------------------------------------
+# API (FastAPI / uvicorn)
+# ---------------------------------------------------------------------------
+api:
+  replicaCount: 2                 # Always ≥ 2 for zero-downtime rolling deploys
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 512Mi
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 8
+    targetCPUUtilizationPercentage: 70
+  service:
+    type: LoadBalancer            # DO provisions a $12/mo LB automatically
+    port: 80
+    targetPort: 8000
+  livenessProbe:
+    path: /health
+    initialDelaySeconds: 10
+    periodSeconds: 15
+  readinessProbe:
+    path: /health
+    initialDelaySeconds: 5
+    periodSeconds: 10
+
+# ---------------------------------------------------------------------------
+# Celery Worker
+# ---------------------------------------------------------------------------
+worker:
+  replicaCount: 2
+  concurrency: 4                  # Celery worker concurrency per pod
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 512Mi
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 80
+
+# ---------------------------------------------------------------------------
+# Celery Beat (single replica — never scale > 1)
+# ---------------------------------------------------------------------------
+beat:
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
+# ---------------------------------------------------------------------------
+# Ingress (optional — use if you want TLS + hostname routing via nginx-ingress)
+# ---------------------------------------------------------------------------
+ingress:
+  enabled: false                  # Set true when you have a domain + cert-manager
+  className: nginx
+  host: api.assetdb.io
+  tls:
+    enabled: true
+    secretName: assetdb-tls-secret
+
+# ---------------------------------------------------------------------------
+# Pod disruption budget — ensures rolling deploys don't kill all pods
+# ---------------------------------------------------------------------------
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+# ---------------------------------------------------------------------------
+# Node affinity / tolerations (optional, for dedicated node pools)
+# ---------------------------------------------------------------------------
+nodeSelector: {}
+tolerations: []
+affinity: {}

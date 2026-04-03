@@ -1,0 +1,14 @@
+# Copy to terraform.tfvars and fill in real values.
+# NEVER commit terraform.tfvars — it contains secrets.
+
+do_token      = "dop_v1_YOUR_DO_API_TOKEN_HERE"
+region        = "nyc3"
+cluster_name  = "assetdb-cluster"
+registry_name = "assetdb-YOUR-UNIQUE-SUFFIX"
+
+# Startup tier (comment out to use defaults)
+# node_size      = "s-2vcpu-4gb"
+# node_count     = 2
+# node_max_count = 6
+# pg_size        = "db-s-1vcpu-1gb"
+# redis_size     = "db-s-1vcpu-1gb"
