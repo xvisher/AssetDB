@@ -6,11 +6,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.connectors.registry import list_connectors
+from app.core.quota import check_connector_quota
 from app.core.rbac import Role, TokenData, require_role
 from app.core.security import decrypt_credentials, encrypt_credentials
 from app.db.session import get_db
 from app.models.connector_config import ConnectorConfig
 from app.models.sync_job import SyncJob
+from app.models.tenant import Tenant
 from app.schemas.connector import (
     ConnectorConfigCreate,
     ConnectorConfigResponse,
@@ -43,6 +45,8 @@ async def create_connector(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Unknown connector type. Available: {list_connectors()}",
         )
+    tenant = await db.get(Tenant, current_user.tenant_id)
+    await check_connector_quota(db, current_user.tenant_id, tenant.plan_connector_limit)
     # Encrypt credentials before storage
     credentials_enc = encrypt_credentials(json.dumps(body.credentials))
     config = ConnectorConfig(

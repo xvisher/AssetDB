@@ -18,4 +18,9 @@ celery_app.conf.beat_schedule = {
         "schedule": crontab(minute=0),  # top of every hour
         "args": [],                     # tenant_id + connector_type filled dynamically
     },
+    # Enforce audit log retention limits for all tenants nightly at 2am UTC
+    "purge-expired-audit-logs": {
+        "task": "purge_expired_audit_logs",
+        "schedule": crontab(hour=2, minute=0),
+    },
 }

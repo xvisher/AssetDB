@@ -11,6 +11,45 @@ from uuid import UUID
 from app.workers.celery_app import celery_app
 
 
+@celery_app.task(name="purge_expired_audit_logs")
+def purge_expired_audit_logs() -> dict:
+    """
+    Nightly maintenance: delete audit_log rows older than each tenant's
+    plan_audit_retention_days limit.
+
+    Free = 30 days, Starter = 90 days, Professional = 365 days, Enterprise = 7 years.
+    """
+    return asyncio.run(_async_purge_audit_logs())
+
+
+async def _async_purge_audit_logs() -> dict:
+    from datetime import timedelta
+
+    from sqlalchemy import delete, select
+
+    from app.db.session import AsyncSessionLocal
+    from app.models.audit_log import AuditLog
+    from app.models.tenant import Tenant
+
+    total_deleted = 0
+    async with AsyncSessionLocal() as db:
+        tenants_result = await db.execute(
+            select(Tenant.id, Tenant.plan_audit_retention_days)
+        )
+        for tenant_id, retention_days in tenants_result:
+            cutoff = datetime.now(UTC) - timedelta(days=retention_days)
+            result = await db.execute(
+                delete(AuditLog).where(
+                    AuditLog.tenant_id == tenant_id,
+                    AuditLog.created_at < cutoff,
+                )
+            )
+            total_deleted += result.rowcount
+        await db.commit()
+
+    return {"deleted": total_deleted}
+
+
 @celery_app.task(bind=True, max_retries=3, default_retry_delay=60, name="sync_connector")
 def sync_connector_task(self, tenant_id: str, connector_type: str, job_id: str) -> dict:
     """

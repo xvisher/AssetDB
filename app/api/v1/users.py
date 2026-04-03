@@ -4,9 +4,11 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.quota import check_seat_quota
 from app.core.rbac import Role, TokenData, require_role
 from app.core.security import hash_password
 from app.db.session import get_db
+from app.models.tenant import Tenant
 from app.models.user import User
 from app.schemas.user import UserCreate, UserResponse, UserUpdate
 
@@ -30,6 +32,9 @@ async def create_user(
     db: AsyncSession = Depends(get_db),
     current_user: TokenData = Depends(require_role(Role.admin)),
 ) -> UserResponse:
+    tenant = await db.get(Tenant, current_user.tenant_id)
+    await check_seat_quota(db, current_user.tenant_id, tenant.plan_seat_limit)
+
     existing = await db.execute(select(User).where(User.email == body.email))
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already in use")

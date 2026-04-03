@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_fastapi_instrumentator import Instrumentator
 
+from app.api.v1 import webhooks
 from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.exceptions import AssetDBError, assetdb_exception_handler
@@ -51,6 +52,9 @@ def create_app() -> FastAPI:
 
     # API routes
     app.include_router(api_router, prefix="/api/v1")
+
+    # Stripe webhooks live outside /api/v1 — no auth middleware, raw body needed
+    app.include_router(webhooks.router, prefix="/webhooks", tags=["webhooks"])
 
     # Health check
     @app.get("/health", tags=["health"])

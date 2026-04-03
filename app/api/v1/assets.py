@@ -8,12 +8,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundError
 from app.core.pagination import Page, decode_cursor, encode_cursor
+from app.core.quota import check_asset_quota
 from app.core.rbac import Role, TokenData, require_role
 from app.db.repositories.asset_repo import AssetRepository
 from app.db.session import get_db
 from app.models.asset import Asset
 from app.models.asset_type import AssetTypeDefinition
 from app.models.audit_log import AuditLog
+from app.models.tenant import Tenant
 from app.schemas.asset import AssetCreate, AssetResponse, AssetUpdate
 from app.schemas.common import PageResponse
 
@@ -80,6 +82,8 @@ async def create_asset(
     db: AsyncSession = Depends(get_db),
     current_user: TokenData = Depends(require_role(Role.editor)),
 ) -> AssetResponse:
+    tenant = await db.get(Tenant, current_user.tenant_id)
+    await check_asset_quota(db, current_user.tenant_id, tenant.plan_asset_limit)
     await _validate_attributes(db, current_user.tenant_id, body.asset_type, body.attributes)
     repo = AssetRepository(db, current_user.tenant_id)
     asset, _ = await repo.upsert(
